@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🛢️ Global Pipeline Globe</title>
+  <meta name="description" content="World's major oil and gas pipelines on an interactive globe — routes, capacity, geopolitical context." />
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #04080f;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #e2e8f0;
+    }
+    #app { width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+
+    #header { text-align: center; padding: 11px 20px 2px; flex-shrink: 0; }
+    #header h1 {
+      font-size: clamp(1rem, 3vw, 1.65rem); font-weight: 900; letter-spacing: 0.05em;
+      background: linear-gradient(90deg, #f59e0b, #fbbf24, #fde68a);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    #header p { margin-top: 2px; color: rgba(255,255,255,0.32); font-size: 0.74rem; }
+
+    /* ── Filter bar ── */
+    #filter-bar {
+      display: flex; align-items: center; gap: 7px;
+      padding: 5px 16px 3px; flex-shrink: 0;
+      overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    #filter-bar::-webkit-scrollbar { display: none; }
+    .fbtn {
+      display: flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0;
+      background: rgba(255,255,255,0.06); border: 1.5px solid rgba(255,255,255,0.11);
+      color: rgba(255,255,255,0.5); border-radius: 20px; padding: 4px 13px;
+      font-size: 0.73rem; cursor: pointer; transition: all 0.15s;
+    }
+    .fbtn:hover { background: rgba(255,255,255,0.11); color: #fff; }
+    .fbtn.active { color: #fff; font-weight: 600;
+      background: color-mix(in srgb, var(--c) 18%, transparent);
+      border-color: var(--c);
+    }
+    .fbtn-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+
+    /* ── Stats ── */
+    #stats {
+      display: flex; justify-content: center; gap: 22px;
+      padding: 3px 16px 2px; flex-shrink: 0;
+    }
+    .stat { text-align: center; }
+    .stat-val { font-size: clamp(0.88rem, 2vw, 1.25rem); font-weight: 700; }
+    .stat-lbl { font-size: 0.62rem; color: rgba(255,255,255,0.3); text-transform: uppercase; letter-spacing: 0.07em; }
+
+    /* ── Globe ── */
+    #globe-container { flex: 1; min-height: 0; position: relative; }
+    #globe-container svg { display: block; }
+
+    /* ── Legend ── */
+    #legend {
+      display: flex; justify-content: center; align-items: center;
+      gap: 12px; padding: 4px 16px 9px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .leg { display: flex; align-items: center; gap: 5px; }
+    .leg-line { width: 22px; height: 3px; border-radius: 1px; }
+    .leg-dash { width: 22px; height: 0; border-top: 2px dashed; }
+    .leg-txt { font-size: 0.67rem; color: rgba(255,255,255,0.42); }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: fixed; pointer-events: none;
+      background: rgba(4,8,15,0.97); border-radius: 9px;
+      border: 1px solid rgba(245,158,11,0.25);
+      padding: 11px 15px; max-width: 290px; min-width: 210px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.7);
+      display: none; z-index: 200;
+    }
+    .tt-type { font-size: 0.63rem; text-transform: uppercase; letter-spacing: 0.1em; color: rgba(255,255,255,0.3); margin-bottom: 4px; }
+    .tt-name { font-size: 0.92rem; font-weight: 800; margin-bottom: 3px; line-height: 1.2; }
+    .tt-countries { font-size: 0.7rem; color: rgba(255,255,255,0.45); margin-bottom: 7px; }
+    .tt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-bottom: 7px; }
+    .tt-kv { font-size: 0.7rem; }
+    .tt-k { color: rgba(255,255,255,0.35); }
+    .tt-v { color: rgba(255,255,255,0.85); font-weight: 600; }
+    .tt-desc { font-size: 0.72rem; color: rgba(255,255,255,0.55); line-height: 1.45; }
+
+    #status-bar {
+      position: fixed; bottom: 8px; right: 14px;
+      font-size: 0.66rem; color: rgba(255,255,255,0.18); z-index: 10;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <h1>🛢️ Global Critical Infrastructure — Pipelines</h1>
+    <p>Major oil &amp; gas pipelines · drag to rotate · scroll to zoom · hover for details</p>
+  </div>
+
+  <div id="filter-bar">
+    <button class="fbtn active" data-filter="all" style="--c:#e2e8f0">
+      <span class="fbtn-swatch"></span>All Pipelines
+    </button>
+    <button class="fbtn" data-filter="oil" style="--c:#f59e0b">
+      <span class="fbtn-swatch"></span>🛢️ Oil
+    </button>
+    <button class="fbtn" data-filter="gas" style="--c:#60a5fa">
+      <span class="fbtn-swatch"></span>💨 Gas
+    </button>
+    <button class="fbtn" data-filter="offline" style="--c:#ef4444">
+      <span class="fbtn-swatch"></span>⚠️ Offline / Disrupted
+    </button>
+    <button class="fbtn" data-filter="construction" style="--c:#94a3b8">
+      <span class="fbtn-swatch"></span>🔧 Under Construction
+    </button>
+  </div>
+
+  <div id="stats">
+    <div class="stat"><div class="stat-val" style="color:#f59e0b" id="s-total">—</div><div class="stat-lbl">Pipelines shown</div></div>
+    <div class="stat"><div class="stat-val" style="color:#fbbf24" id="s-km">—</div><div class="stat-lbl">Total km</div></div>
+    <div class="stat"><div class="stat-val" style="color:#60a5fa" id="s-oil">—</div><div class="stat-lbl">Oil</div></div>
+    <div class="stat"><div class="stat-val" style="color:#60a5fa" id="s-gas">—</div><div class="stat-lbl">Gas</div></div>
+  </div>
+
+  <div id="globe-container"></div>
+
+  <div id="legend">
+    <div class="leg"><div class="leg-line" style="background:#f59e0b"></div><span class="leg-txt">Active oil</span></div>
+    <div class="leg"><div class="leg-line" style="background:#60a5fa"></div><span class="leg-txt">Active gas</span></div>
+    <div class="leg"><div class="leg-line" style="background:#a78bfa"></div><span class="leg-txt">Multi-product</span></div>
+    <div class="leg"><div class="leg-dash" style="border-color:#ef4444"></div><span class="leg-txt">Offline / destroyed</span></div>
+    <div class="leg"><div class="leg-dash" style="border-color:#94a3b8"></div><span class="leg-txt">Under construction</span></div>
+  </div>
+</div>
+
+<div id="tooltip">
+  <div class="tt-type" id="tt-type"></div>
+  <div class="tt-name" id="tt-name"></div>
+  <div class="tt-countries" id="tt-countries"></div>
+  <div class="tt-grid" id="tt-grid"></div>
+  <div class="tt-desc" id="tt-desc"></div>
+</div>
+<div id="status-bar">drag · scroll · hover</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// PIPELINE DATA  (coordinates: [longitude, latitude])
+// ═══════════════════════════════════════════════════════════════
+const PIPELINES = [
+
+  // ── OIL ─────────────────────────────────────────────────────
+
+  {
+    id: 'druzhba-north',
+    name: 'Druzhba — North Branch',
+    shortName: 'Druzhba N',
+    type: 'oil', status: 'active',
+    length_km: 2500, capacity: '0.7M bpd',
+    built: 1964,
+    countries: 'Russia · Belarus · Poland · Germany',
+    desc: 'Northern branch of the world\'s longest oil pipeline. Carries Russian crude to PCK Schwedt refinery in Germany via Poland. Flows significantly reduced since 2022 sanctions.',
+    route: [
+      [52.3,54.9],[48.9,55.6],[44.0,56.0],[37.4,56.0],[34.3,57.1],
+      [31.4,54.8],[29.3,52.0],[23.7,52.1],[20.5,52.4],[17.0,51.5],
+      [14.5,52.4],[13.9,52.0],[12.1,54.1]
+    ]
+  },
+  {
+    id: 'druzhba-south',
+    name: 'Druzhba — South Branch',
+    shortName: 'Druzhba S',
+    type: 'oil', status: 'active',
+    length_km: 1700, capacity: '0.5M bpd',
+    built: 1964,
+    countries: 'Russia · Ukraine · Slovakia · Czech Republic · Hungary · Austria',
+    desc: 'Southern branch of the Druzhba system. Routes through Ukraine to refineries in Slovakia, Czech Republic, Hungary and Austria. Ukraine transit halted crude to Slovakia/Hungary in 2024.',
+    route: [
+      [29.3,52.0],[27.5,50.5],[25.0,49.0],[22.3,48.6],
+      [19.5,48.5],[18.0,48.7],[17.1,48.2],[16.5,48.1]
+    ]
+  },
+  {
+    id: 'taps',
+    name: 'Trans-Alaska Pipeline (TAPS)',
+    shortName: 'TAPS',
+    type: 'oil', status: 'active',
+    length_km: 1288, capacity: '0.5M bpd',
+    built: 1977,
+    countries: 'United States (Alaska)',
+    desc: 'Runs 1,288 km from Prudhoe Bay on the Arctic Ocean to the ice-free port of Valdez. One of the world\'s largest pipeline systems, built above ground to avoid thawing permafrost.',
+    route: [
+      [-148.3,70.3],[-148.0,68.5],[-147.7,66.5],[-147.7,64.8],
+      [-146.0,63.5],[-146.4,61.1]
+    ]
+  },
+  {
+    id: 'keystone',
+    name: 'Keystone Pipeline System',
+    shortName: 'Keystone',
+    type: 'oil', status: 'active',
+    length_km: 4324, capacity: '0.59M bpd',
+    built: 2010,
+    countries: 'Canada · United States',
+    desc: 'Carries Canadian oil sands crude from Hardisty, Alberta to refineries in Illinois, Oklahoma, and the Gulf Coast. Keystone XL extension was cancelled in 2021.',
+    route: [
+      [-111.3,52.7],[-107.5,51.5],[-104.6,50.4],[-100.0,46.0],
+      [-97.0,43.5],[-97.0,40.0],[-96.8,35.9],[-94.0,29.9]
+    ]
+  },
+  {
+    id: 'enbridge-mainline',
+    name: 'Enbridge Mainline',
+    shortName: 'Enbridge',
+    type: 'oil', status: 'active',
+    length_km: 4800, capacity: '2.85M bpd',
+    built: 1950,
+    countries: 'Canada · United States',
+    desc: 'The world\'s longest and largest crude oil and liquids transportation system. Moves Alberta crude east across Canada and into the Great Lakes region of the US.',
+    route: [
+      [-113.5,53.5],[-110.0,52.5],[-104.6,50.4],[-100.0,50.0],
+      [-96.8,49.9],[-92.5,47.0],[-90.0,46.5],[-87.6,41.9],
+      [-83.0,42.3],[-82.4,43.0]
+    ]
+  },
+  {
+    id: 'btc',
+    name: 'Baku–Tbilisi–Ceyhan (BTC)',
+    shortName: 'BTC',
+    type: 'oil', status: 'active',
+    length_km: 1768, capacity: '1.2M bpd',
+    built: 2005,
+    countries: 'Azerbaijan · Georgia · Turkey',
+    desc: 'Strategic pipeline carrying Caspian crude to the Mediterranean, deliberately routed to bypass Russia and Iran. Carries oil from the BP-operated Shah Deniz and Azeri-Chirag-Gunashli fields.',
+    route: [
+      [49.9,40.4],[47.0,41.0],[44.8,41.7],[43.0,41.3],
+      [42.5,40.5],[41.3,39.9],[39.0,38.5],[36.5,37.5],[35.9,36.8]
+    ]
+  },
+  {
+    id: 'espo',
+    name: 'East Siberia–Pacific Ocean (ESPO)',
+    shortName: 'ESPO',
+    type: 'oil', status: 'active',
+    length_km: 4857, capacity: '1.6M bpd',
+    built: 2009,
+    countries: 'Russia',
+    desc: 'Russia\'s strategic Pacific-facing pipeline, enabling oil exports to China, Japan and South Korea — diversifying away from Europe. A spur line at Skovorodino feeds China directly.',
+    route: [
+      [98.0,55.9],[103.9,52.5],[110.0,52.0],[114.0,53.5],
+      [120.0,53.0],[124.0,53.9],[128.0,50.5],[132.0,47.0],
+      [132.9,42.8]
+    ]
+  },
+  {
+    id: 'espo-china-spur',
+    name: 'ESPO China Spur (Skovorodino–Mohe)',
+    shortName: 'ESPO–China',
+    type: 'oil', status: 'active',
+    length_km: 992, capacity: '0.3M bpd',
+    built: 2011,
+    countries: 'Russia · China',
+    desc: 'Branch of the ESPO pipeline delivering Russian crude directly to China\'s northeast. Crosses the Amur River into Heilongjiang province. Capacity steadily increasing.',
+    route: [
+      [124.0,53.9],[124.5,53.5],[124.0,52.9],[122.5,50.5]
+    ]
+  },
+  {
+    id: 'cpc',
+    name: 'Caspian Pipeline Consortium (CPC)',
+    shortName: 'CPC',
+    type: 'oil', status: 'active',
+    length_km: 1510, capacity: '1.4M bpd',
+    built: 2001,
+    countries: 'Kazakhstan · Russia',
+    desc: 'Carries Kazakhstani crude from the giant Tengiz and Kashagan fields to the Russian Black Sea port of Novorossiysk. Briefly disrupted in 2022 due to storm-damaged loading equipment.',
+    route: [
+      [53.1,47.9],[52.1,47.1],[50.5,46.5],[48.0,45.5],
+      [45.0,44.5],[40.0,44.5],[37.8,44.7]
+    ]
+  },
+  {
+    id: 'sumed',
+    name: 'SUMED Pipeline (Egypt)',
+    shortName: 'SUMED',
+    type: 'oil', status: 'active',
+    length_km: 320, capacity: '2.5M bpd',
+    built: 1977,
+    countries: 'Egypt',
+    desc: 'Bypasses the Suez Canal for Very Large Crude Carriers (VLCCs) too large to transit the canal. Runs from Ain Sukhna on the Red Sea to Sidi Kerir on the Mediterranean.',
+    route: [
+      [32.3,29.5],[31.5,30.0],[30.5,30.7],[29.7,31.1]
+    ]
+  },
+  {
+    id: 'chad-cameroon',
+    name: 'Chad–Cameroon Pipeline',
+    shortName: 'Chad–CMR',
+    type: 'oil', status: 'active',
+    length_km: 1070, capacity: '0.23M bpd',
+    built: 2003,
+    countries: 'Chad · Cameroon',
+    desc: 'Carries crude from landlocked Chad\'s Doba basin to the Cameroonian port of Kribi on the Gulf of Guinea. World Bank-funded; a landmark (and controversial) development finance project.',
+    route: [
+      [15.9,8.7],[14.5,7.5],[13.6,6.0],[12.0,4.5],[9.9,2.9]
+    ]
+  },
+  {
+    id: 'bts-supsa',
+    name: 'Baku–Supsa Pipeline',
+    shortName: 'B–Supsa',
+    type: 'oil', status: 'active',
+    length_km: 833, capacity: '0.1M bpd',
+    built: 1999,
+    countries: 'Azerbaijan · Georgia',
+    desc: 'The "Western Early Oil" pipeline — Georgia\'s first major oil transit route. Carries Azeri crude from Baku to the Black Sea port of Supsa. Acts as backup to BTC.',
+    route: [
+      [49.9,40.4],[47.0,41.0],[44.8,41.7],[43.0,42.0],
+      [41.8,42.1],[41.6,42.2]
+    ]
+  },
+  {
+    id: 'tapline',
+    name: 'Trans-Arabian Pipeline (Tapline)',
+    shortName: 'Tapline',
+    type: 'oil', status: 'offline',
+    length_km: 1700, capacity: 'Defunct',
+    built: 1950,
+    countries: 'Saudi Arabia · Jordan · Syria · Lebanon',
+    desc: 'Once the world\'s longest pipeline — carried Saudi crude to Sidon, Lebanon. Closed to Lebanon in 1975 (civil war), to Syria in 1983. Saudi section still used domestically. A relic of mid-20th century geopolitics.',
+    route: [
+      [49.7,25.9],[46.0,28.0],[43.5,29.6],[40.5,31.0],
+      [37.0,31.5],[36.5,32.5],[35.4,33.6]
+    ]
+  },
+  {
+    id: 'mombasa-kampala',
+    name: 'Kenya–Uganda Pipeline (KPRL)',
+    shortName: 'Mombasa–KLA',
+    type: 'oil', status: 'active',
+    length_km: 450, capacity: '0.08M bpd',
+    built: 1978,
+    countries: 'Kenya · Uganda',
+    desc: 'Carries refined petroleum products from the coast at Mombasa to Nairobi, Eldoret, and Kampala. Critical infrastructure for landlocked Uganda. A longer crude oil pipeline (EACOP) from Uganda to Tanzania is under construction.',
+    route: [
+      [39.7,-4.1],[38.0,-2.0],[36.8,-1.3],[35.3,0.5],[34.2,0.5],[32.6,0.3]
+    ]
+  },
+  {
+    id: 'west-east-china-crude',
+    name: 'China West–East Crude Pipeline',
+    shortName: 'China W–E',
+    type: 'oil', status: 'active',
+    length_km: 4200, capacity: '0.4M bpd',
+    built: 2007,
+    countries: 'China',
+    desc: 'Carries imported crude from the Xinjiang border (from Kazakhstan via the China–Kazakhstan pipeline) eastward to refineries in central and eastern China.',
+    route: [
+      [80.2,43.9],[87.0,43.0],[91.5,40.0],[95.0,38.0],
+      [101.0,36.0],[107.0,34.5],[113.0,34.5],[121.5,31.2]
+    ]
+  },
+  {
+    id: 'eacop',
+    name: 'East African Crude Oil Pipeline (EACOP)',
+    shortName: 'EACOP',
+    type: 'oil', status: 'construction',
+    length_km: 1443, capacity: '0.25M bpd',
+    built: 2026,
+    countries: 'Uganda · Tanzania',
+    desc: 'World\'s longest electrically-heated crude pipeline — under construction. Will carry Ugandan crude from Lake Albert to the Tanzanian port of Tanga on the Indian Ocean. Highly controversial due to environmental and community impact.',
+    route: [
+      [31.5,1.5],[32.0,0.0],[33.0,-2.5],[35.0,-5.0],
+      [36.5,-7.5],[38.0,-8.5],[39.1,-5.1]
+    ]
+  },
+
+  // ── GAS ─────────────────────────────────────────────────────
+
+  {
+    id: 'nordstream1',
+    name: 'Nord Stream 1 (destroyed)',
+    shortName: 'Nord Stream 1',
+    type: 'gas', status: 'offline',
+    length_km: 1224, capacity: '1.6 Tcf/yr',
+    built: 2011,
+    countries: 'Russia · Baltic Sea · Germany',
+    desc: 'Sabotaged in September 2022 by underwater explosions in the Baltic Sea. Carried Russian gas directly to Germany under the Baltic, bypassing Ukraine and Poland. Its destruction — still officially unsolved — was a pivotal moment in the energy war.',
+    route: [
+      [28.8,60.7],[26.0,60.0],[22.0,58.5],[17.5,56.5],
+      [14.0,55.0],[13.7,54.1]
+    ]
+  },
+  {
+    id: 'nordstream2',
+    name: 'Nord Stream 2 (sabotaged / never operational)',
+    shortName: 'Nord Stream 2',
+    type: 'gas', status: 'offline',
+    length_km: 1230, capacity: '1.9 Tcf/yr',
+    built: 2021,
+    countries: 'Russia · Baltic Sea · Germany',
+    desc: 'Completed but never put into operation — Germany suspended its certification days before Russia\'s 2022 invasion of Ukraine. One of two strings was then sabotaged in the same September 2022 attack as Nord Stream 1.',
+    route: [
+      [29.5,59.5],[27.0,59.0],[23.0,57.5],[18.0,55.5],
+      [14.5,54.5],[13.8,54.0]
+    ]
+  },
+  {
+    id: 'turkstream',
+    name: 'TurkStream',
+    shortName: 'TurkStream',
+    type: 'gas', status: 'active',
+    length_km: 1180, capacity: '0.98 Tcf/yr',
+    built: 2020,
+    countries: 'Russia · Black Sea · Turkey · SE Europe',
+    desc: 'Russia\'s strategic bypass of Ukraine. Runs from Anapa under the Black Sea to Kıyıköy in Turkey. One string supplies Turkey; one string extends into southern and central Europe via Bulgaria.',
+    route: [
+      [37.3,44.9],[35.0,43.5],[32.0,42.5],[29.0,41.8],[27.9,41.6],
+      [27.0,42.0],[25.5,42.5],[24.0,42.5],[22.5,42.0]
+    ]
+  },
+  {
+    id: 'yamal-europe',
+    name: 'Yamal–Europe Gas Pipeline',
+    shortName: 'Yamal–EU',
+    type: 'gas', status: 'active',
+    length_km: 4196, capacity: '1.1 Tcf/yr',
+    built: 1999,
+    countries: 'Russia · Belarus · Poland · Germany',
+    desc: 'Carries gas from the Yamal Peninsula in the Russian Arctic to Germany via Belarus and Poland. Flows have been significantly reduced due to sanctions and the 2022 war.',
+    route: [
+      [68.0,68.0],[70.0,64.0],[65.0,62.0],[55.0,58.0],
+      [45.0,57.0],[38.0,56.0],[34.9,57.1],[28.0,53.0],
+      [24.0,52.5],[21.0,52.2],[14.5,52.3],[13.4,52.5]
+    ]
+  },
+  {
+    id: 'tanap',
+    name: 'Trans-Anatolian Pipeline (TANAP)',
+    shortName: 'TANAP',
+    type: 'gas', status: 'active',
+    length_km: 1850, capacity: '0.7 Tcf/yr',
+    built: 2018,
+    countries: 'Georgia · Turkey',
+    desc: 'Carries Azerbaijani gas from the Shah Deniz II field across Turkey to the Greek border, where it connects to the Trans-Adriatic Pipeline (TAP). Part of the Southern Gas Corridor — Europe\'s key non-Russian gas alternative.',
+    route: [
+      [46.8,41.4],[44.0,41.0],[42.5,40.5],[41.0,40.0],
+      [39.0,38.5],[36.0,37.5],[32.5,37.3],[29.0,38.5],[26.5,39.7]
+    ]
+  },
+  {
+    id: 'tap',
+    name: 'Trans-Adriatic Pipeline (TAP)',
+    shortName: 'TAP',
+    type: 'gas', status: 'active',
+    length_km: 878, capacity: '0.37 Tcf/yr',
+    built: 2020,
+    countries: 'Greece · Albania · Adriatic Sea · Italy',
+    desc: 'Final link of the Southern Gas Corridor. Connects at the Greek–Turkish border and carries Azerbaijani gas through northern Greece, Albania, under the Adriatic Sea, and into southern Italy.',
+    route: [
+      [26.5,39.7],[24.5,40.5],[22.0,40.8],[20.0,41.5],
+      [19.0,41.0],[18.5,40.7],[18.0,40.5]
+    ]
+  },
+  {
+    id: 'arab-gas',
+    name: 'Arab Gas Pipeline',
+    shortName: 'Arab Gas',
+    type: 'gas', status: 'active',
+    length_km: 1200, capacity: '0.35 Tcf/yr',
+    built: 2003,
+    countries: 'Egypt · Jordan · Syria · Lebanon',
+    desc: 'Carries Egyptian natural gas north to Jordan, Syria, and Lebanon. Repeatedly sabotaged in Sinai since 2011; flows to Syria and beyond have been largely halted. Jordan still receives some supply.',
+    route: [
+      [32.3,31.2],[34.2,31.5],[35.5,30.0],[36.5,32.0],
+      [36.3,33.5],[36.2,36.2]
+    ]
+  },
+  {
+    id: 'west-east-china-gas',
+    name: 'China West–East Gas Pipeline (Lines 1–4)',
+    shortName: 'China Gas W–E',
+    type: 'gas', status: 'active',
+    length_km: 8700, capacity: '4.0 Tcf/yr',
+    built: 2004,
+    countries: 'China',
+    desc: 'A network of four parallel gas pipelines carrying gas from Xinjiang (and Central Asian imports) to the major population centres of eastern China including Shanghai. One of the longest pipeline systems in the world.',
+    route: [
+      [75.0,38.0],[80.0,39.5],[88.0,42.0],[91.5,40.0],
+      [95.0,37.0],[103.0,36.0],[108.0,34.5],[113.0,34.5],
+      [118.0,32.0],[121.5,31.2]
+    ]
+  },
+  {
+    id: 'power-of-siberia',
+    name: 'Power of Siberia',
+    shortName: 'Power of Siberia',
+    type: 'gas', status: 'active',
+    length_km: 3000, capacity: '1.4 Tcf/yr',
+    built: 2019,
+    countries: 'Russia · China',
+    desc: 'Russia\'s flagship gas pipeline to China. Carries gas from the Chayanda and Kovykta fields in eastern Siberia to northeastern China. Strategically significant as Russia\'s pivot to Asian energy markets accelerates.',
+    route: [
+      [115.0,59.0],[118.0,55.0],[120.5,53.0],[123.0,50.0],
+      [126.5,48.5],[130.0,48.4],[131.0,47.5]
+    ]
+  },
+  {
+    id: 'tapi',
+    name: 'TAPI Pipeline (Turkmenistan–Afghanistan–Pakistan–India)',
+    shortName: 'TAPI',
+    type: 'gas', status: 'construction',
+    length_km: 1814, capacity: '1.3 Tcf/yr',
+    built: 2015,
+    countries: 'Turkmenistan · Afghanistan · Pakistan · India',
+    desc: 'Long-delayed pipeline carrying Turkmen gas from the world\'s second-largest gas field (Galkynysh) to India via Afghanistan and Pakistan. Construction severely hampered by the Taliban\'s 2021 takeover. If completed, would be transformative for South Asian energy security.',
+    route: [
+      [62.1,37.9],[63.0,35.5],[62.2,34.4],[65.7,31.6],
+      [67.0,30.2],[71.5,30.2],[74.0,30.4]
+    ]
+  },
+  {
+    id: 'medgaz',
+    name: 'Medgaz Pipeline',
+    shortName: 'Medgaz',
+    type: 'gas', status: 'active',
+    length_km: 755, capacity: '0.35 Tcf/yr',
+    built: 2011,
+    countries: 'Algeria · Mediterranean Sea · Spain',
+    desc: 'Carries Algerian natural gas directly under the Mediterranean to southern Spain. Algeria is Europe\'s second-largest gas supplier and Medgaz avoids transit through Morocco (strained relations). Became more important after Russian gas cuts.',
+    route: [
+      [2.5,36.5],[1.5,37.5],[0.0,38.5],[-0.5,39.0],[-1.0,39.5]
+    ]
+  },
+  {
+    id: 'greenstream',
+    name: 'Greenstream Pipeline',
+    shortName: 'Greenstream',
+    type: 'gas', status: 'active',
+    length_km: 520, capacity: '0.28 Tcf/yr',
+    built: 2004,
+    countries: 'Libya · Mediterranean Sea · Italy',
+    desc: 'Carries Libyan gas from the Mellitah complex to the Gela receiving terminal in Sicily, Italy. Flows have been intermittent due to Libya\'s ongoing civil conflict.',
+    route: [
+      [12.5,32.5],[13.0,33.5],[13.5,35.0],[13.5,36.5],[14.3,37.1]
+    ]
+  },
+  {
+    id: 'balticpipe',
+    name: 'Baltic Pipe',
+    shortName: 'Baltic Pipe',
+    type: 'gas', status: 'active',
+    length_km: 900, capacity: '0.35 Tcf/yr',
+    built: 2022,
+    countries: 'Norway · Denmark · Baltic Sea · Poland',
+    desc: 'Opened in October 2022 — the same week Nord Stream was sabotaged. Carries Norwegian North Sea gas directly to Poland and the Baltic states, dramatically reducing Polish dependence on Russian gas. A major energy security achievement.',
+    route: [
+      [5.0,57.5],[7.5,57.8],[10.0,57.0],[11.5,56.0],
+      [13.0,55.5],[14.5,55.0],[16.0,54.5],[18.0,54.5]
+    ]
+  },
+];
+
+// ═══════════════════════════════════════════════════════════════
+// STATE & FILTERS
+// ═══════════════════════════════════════════════════════════════
+let activeFilter = 'all';
+
+function pipelineColor(p) {
+  if (p.status === 'offline')      return '#ef4444';
+  if (p.status === 'construction') return '#94a3b8';
+  if (p.type === 'oil')   return '#f59e0b';
+  if (p.type === 'gas')   return '#60a5fa';
+  return '#a78bfa';
+}
+
+function isVisible(p) {
+  if (activeFilter === 'all')          return true;
+  if (activeFilter === 'offline')      return p.status === 'offline';
+  if (activeFilter === 'construction') return p.status === 'construction';
+  return p.type === activeFilter && p.status === 'active';
+}
+
+function updateStats() {
+  const visible = PIPELINES.filter(isVisible);
+  const oil = visible.filter(p => p.type === 'oil').length;
+  const gas = visible.filter(p => p.type === 'gas').length;
+  const km  = visible.reduce((s, p) => s + (p.length_km || 0), 0);
+  document.getElementById('s-total').textContent = visible.length;
+  document.getElementById('s-km').textContent    = km.toLocaleString() + ' km';
+  document.getElementById('s-oil').textContent   = oil;
+  document.getElementById('s-gas').textContent   = gas;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GLOBE SETUP
+// ═══════════════════════════════════════════════════════════════
+const container = document.getElementById('globe-container');
+const W = container.offsetWidth, H = container.offsetHeight;
+const cx = W / 2, cy = H / 2;
+const R  = Math.min(W, H) * 0.43;
+
+const projection = d3.geoOrthographic()
+  .scale(R).translate([cx, cy]).rotate([-20, -30, 0]).clipAngle(90);
+
+let pathFn = d3.geoPath().projection(projection);
+
+const svg = d3.select(container).append('svg')
+  .attr('width', W).attr('height', H).style('cursor', 'grab');
+
+const defs = svg.append('defs');
+const clipCircle = defs.append('clipPath').attr('id', 'gc')
+  .append('circle').attr('cx', cx).attr('cy', cy).attr('r', R);
+
+// Glow filters
+['oil-glow','gas-glow','off-glow'].forEach((id, i) => {
+  const f = defs.append('filter').attr('id', id)
+    .attr('x','-50%').attr('y','-50%').attr('width','200%').attr('height','200%');
+  f.append('feGaussianBlur').attr('in','SourceGraphic').attr('stdDeviation', i === 2 ? '2' : '3').attr('result','b');
+  const m = f.append('feMerge');
+  m.append('feMergeNode').attr('in','b');
+  m.append('feMergeNode').attr('in','SourceGraphic');
+});
+
+// Atmosphere glow
+const ag = defs.append('filter').attr('id','atm');
+ag.append('feGaussianBlur').attr('stdDeviation','8').attr('result','b');
+const agm = ag.append('feMerge');
+agm.append('feMergeNode').attr('in','b');
+agm.append('feMergeNode').attr('in','SourceGraphic');
+
+// Globe surfaces
+const oceanCircle = svg.append('circle')
+  .attr('cx',cx).attr('cy',cy).attr('r',R).attr('fill','#060e1c');
+const glowRing = svg.append('circle')
+  .attr('cx',cx).attr('cy',cy).attr('r',R)
+  .attr('fill','none').attr('stroke','rgba(245,158,11,0.09)').attr('stroke-width',4)
+  .style('filter','url(#atm)');
+
+const gratPath = svg.append('path')
+  .datum(d3.geoGraticule()())
+  .attr('fill','none').attr('stroke','rgba(255,255,255,0.04)').attr('stroke-width',0.5)
+  .attr('d', pathFn);
+
+const countryGroup = svg.append('g').attr('class','countries');
+d3.json('https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson').then(world => {
+  countryGroup.selectAll('path').data(world.features).enter().append('path')
+    .attr('d', pathFn)
+    .attr('fill','#0b1828')
+    .attr('stroke','rgba(255,255,255,0.07)')
+    .attr('stroke-width',0.35);
+});
+
+// Pipeline layers
+const pipelineGroup = svg.append('g').attr('clip-path','url(#gc)');
+
+// ═══════════════════════════════════════════════════════════════
+// RENDER PIPELINES
+// ═══════════════════════════════════════════════════════════════
+let pipelineElements = []; // {id, mainPath, glowPath, geo, pipe}
+
+function buildPipelines() {
+  pipelineGroup.selectAll('*').remove();
+  pipelineElements = [];
+
+  PIPELINES.forEach(p => {
+    const geo = { type: 'LineString', coordinates: p.route };
+    const color = pipelineColor(p);
+    const isDash = p.status === 'offline' || p.status === 'construction';
+    const glowId = p.type === 'oil' ? 'oil-glow' : p.status === 'offline' ? 'off-glow' : 'gas-glow';
+
+    // Glow layer
+    const glowPath = pipelineGroup.append('path')
+      .datum({ geo, pipe: p })
+      .attr('d', pathFn(geo) || '')
+      .attr('fill', 'none')
+      .attr('stroke', color)
+      .attr('stroke-width', 5)
+      .attr('stroke-dasharray', isDash ? '8 6' : null)
+      .attr('opacity', 0)
+      .style('filter', `url(#${glowId})`);
+
+    // Main line
+    const mainPath = pipelineGroup.append('path')
+      .datum({ geo, pipe: p })
+      .attr('d', pathFn(geo) || '')
+      .attr('fill', 'none')
+      .attr('stroke', color)
+      .attr('stroke-width', isDash ? 1.5 : 2)
+      .attr('stroke-dasharray', isDash ? '8 6' : null)
+      .attr('opacity', isVisible(p) ? (isDash ? 0.55 : 0.75) : 0)
+      .style('cursor', 'pointer')
+      .on('mouseover', function(event) {
+        d3.select(this).attr('stroke-width', 4).attr('opacity', 1);
+        glowPath.attr('opacity', 0.35);
+        showTip(event, p);
+      })
+      .on('mousemove', moveTip)
+      .on('mouseout', function() {
+        d3.select(this).attr('stroke-width', isDash ? 1.5 : 2)
+          .attr('opacity', isVisible(p) ? (isDash ? 0.55 : 0.75) : 0);
+        glowPath.attr('opacity', 0);
+        hideTip();
+      });
+
+    pipelineElements.push({ id: p.id, mainPath, glowPath, geo, pipe: p });
+  });
+}
+
+function applyFilter() {
+  pipelineElements.forEach(({ mainPath, glowPath, pipe }) => {
+    const isDash = pipe.status === 'offline' || pipe.status === 'construction';
+    const vis = isVisible(pipe);
+    mainPath.attr('opacity', vis ? (isDash ? 0.55 : 0.75) : 0)
+      .style('pointer-events', vis ? 'all' : 'none');
+    glowPath.attr('opacity', 0);
+  });
+  updateStats();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// UPDATE (called every frame)
+// ═══════════════════════════════════════════════════════════════
+function updateAll() {
+  pathFn = d3.geoPath().projection(projection);
+  gratPath.attr('d', pathFn);
+  countryGroup.selectAll('path').attr('d', pathFn);
+  pipelineElements.forEach(({ mainPath, glowPath, geo }) => {
+    const d = pathFn(geo) || '';
+    mainPath.attr('d', d);
+    glowPath.attr('d', d);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+// DRAG / ZOOM / AUTOROTATE
+// ═══════════════════════════════════════════════════════════════
+let dragging = false;
+svg.call(d3.drag()
+  .on('start', () => { dragging = true; svg.style('cursor','grabbing'); })
+  .on('drag', ev => {
+    const r = projection.rotate();
+    const k = 75 / projection.scale();
+    projection.rotate([r[0] + ev.dx * k, r[1] - ev.dy * k]);
+    updateAll();
+  })
+  .on('end', () => { dragging = false; svg.style('cursor','grab'); })
+);
+svg.call(d3.zoom().scaleExtent([0.5, 10]).on('zoom', ev => {
+  const nr = R * ev.transform.k;
+  projection.scale(nr);
+  oceanCircle.attr('r', nr);
+  glowRing.attr('r', nr);
+  clipCircle.attr('r', nr);
+  updateAll();
+}));
+d3.timer(() => {
+  if (!dragging) {
+    const r = projection.rotate();
+    projection.rotate([r[0] + 0.05, r[1]]);
+    updateAll();
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// FILTER BUTTONS
+// ═══════════════════════════════════════════════════════════════
+document.querySelectorAll('.fbtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.fbtn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.filter;
+    applyFilter();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOLTIP
+// ═══════════════════════════════════════════════════════════════
+const tip = document.getElementById('tooltip');
+const TYPE_LABELS = { oil: '🛢️ Crude Oil Pipeline', gas: '💨 Natural Gas Pipeline' };
+const STATUS_LABELS = { active: 'Active', offline: '⚠️ Offline / Destroyed', construction: '🔧 Under Construction' };
+
+function showTip(ev, p) {
+  const color = pipelineColor(p);
+  document.getElementById('tt-type').textContent =
+    `${TYPE_LABELS[p.type] || p.type} · ${STATUS_LABELS[p.status] || p.status}`;
+  document.getElementById('tt-name').textContent = p.name;
+  document.getElementById('tt-name').style.color = color;
+  document.getElementById('tt-countries').textContent = p.countries;
+  document.getElementById('tt-grid').innerHTML = [
+    ['Length', p.length_km ? `${p.length_km.toLocaleString()} km` : '—'],
+    ['Capacity', p.capacity || '—'],
+    ['Built', p.built || '—'],
+    ['Status', STATUS_LABELS[p.status] || p.status],
+  ].map(([k,v]) => `<div class="tt-kv"><span class="tt-k">${k} </span><span class="tt-v">${v}</span></div>`).join('');
+  document.getElementById('tt-desc').textContent = p.desc;
+  moveTip(ev);
+  tip.style.display = 'block';
+}
+function moveTip(ev) {
+  const left = ev.clientX + 16 + 300 > window.innerWidth ? ev.clientX - 306 : ev.clientX + 16;
+  tip.style.left = left + 'px';
+  tip.style.top  = (ev.clientY - 10) + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+
+// ═══════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════
+buildPipelines();
+updateStats();
+</script>
+</body>
+</html>
